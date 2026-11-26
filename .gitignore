@@ -1,0 +1,4 @@
+covid_clean.csv
+__pycache__/
+.venv/
+.idea/

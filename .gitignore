@@ -1,4 +1,6 @@
 covid_clean.csv
+covid_clean.zip
+.ipynb_checkpoints/
 __pycache__/
 .venv/
 .idea/

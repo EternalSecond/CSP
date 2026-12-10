@@ -3,8 +3,10 @@
 from datetime import timedelta
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.ticker import PercentFormatter
 from sklearn.ensemble import (
     HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
@@ -76,6 +78,7 @@ def print_metrics(name, actual, predicted):
     mae = mean_absolute_error(actual, predicted)
     rmse = root_mean_squared_error(actual, predicted)
     print(f"{name:<24} MAE = {mae:8.3f}   RMSE = {rmse:8.3f}")
+    return {"MAE": mae, "RMSE": rmse}
 
 
 def evaluate_classifiers(train_x, test_x, train, test, folds):
@@ -113,6 +116,7 @@ def evaluate_classifiers(train_x, test_x, train, test, folds):
         f"Rise prevalence: train {train_labels.mean():.1%}, test {test_labels.mean():.1%}",
         flush=True,
     )
+    results = {}
     for name, (model, param_grid) in models_clf.items():
         print(f"Searching {name} on {len(folds)} temporal folds...", flush=True)
         search = GridSearchCV(
@@ -120,13 +124,44 @@ def evaluate_classifiers(train_x, test_x, train, test, folds):
         )
         search.fit(train_x, train_labels)
         predicted = search.predict(test_x)
+        scores = {
+            "CV balanced accuracy": search.best_score_,
+            "Test balanced accuracy": balanced_accuracy_score(test_labels, predicted),
+            "Test F1": f1_score(test_labels, predicted, zero_division=0),
+        }
+        results[name] = scores
         print(f"  Best parameters: {search.best_params_}")
-        print(
-            f"  CV balanced accuracy = {search.best_score_:.3f}   "
-            f"Test balanced accuracy = {balanced_accuracy_score(test_labels, predicted):.3f}   "
-            f"Test F1 = {f1_score(test_labels, predicted, zero_division=0):.3f}",
-            flush=True,
-        )
+        score_summary = "   ".join(f"{metric} = {score:.3f}" for metric, score in scores.items())
+        print(f"  {score_summary}", flush=True)
+    return results
+
+
+def plot_metrics(classification, regression):
+    _, (clf_ax, reg_ax) = plt.subplots(
+        2, 1, figsize=(10, 7), height_ratios=(2, 1), layout="constrained"
+    )
+    clf_scores = pd.DataFrame.from_dict(classification, orient="index") * 100
+    clf_scores.plot.barh(ax=clf_ax, color=("#65758B", "#007F83", "#3B63B8"), width=0.8)
+    clf_ax.set(xlim=(0, 110), xticks=range(0, 101, 20))
+    clf_ax.set_title("Класифікація зростання випадків за 7 днів", pad=30)
+    clf_ax.xaxis.set_major_formatter(PercentFormatter(xmax=100))
+    for bars in clf_ax.containers:
+        clf_ax.bar_label(bars, fmt="%.1f%%", padding=3, fontsize=8)
+
+    reg_scores = pd.DataFrame.from_dict(regression, orient="index")
+    reg_scores.plot.barh(ax=reg_ax, color=("#007F83", "#3B63B8"), width=0.75)
+    reg_ax.set_xlabel("Випадки на мільйон")
+    reg_ax.set_title("Похибка прогнозу за 7 днів на тесті", pad=30)
+    reg_ax.margins(x=0.18)
+    for bars in reg_ax.containers:
+        reg_ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=9)
+
+    for ax in (clf_ax, reg_ax):
+        ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1), ncols=3, frameon=False)
+        ax.invert_yaxis()
+        ax.set_axisbelow(True)
+        ax.grid(axis="x", alpha=0.2)
+    plt.show()
 
 
 def main():
@@ -152,7 +187,7 @@ def main():
     )
     train_x, test_x = train[features], test[features]
     with threadpool_limits(limits=4):
-        evaluate_classifiers(train_x, test_x, train, test, folds)
+        classification = evaluate_classifiers(train_x, test_x, train, test, folds)
         regressor = HistGradientBoostingRegressor(
             loss="absolute_error",
             max_iter=80,
@@ -164,8 +199,14 @@ def main():
         prediction = regressor.predict(test_x)
 
     print("\nNumerical forecast: new cases per million")
-    print_metrics("Gradient Boosting", test["target"], prediction)
-    print_metrics("Persistence baseline", test["target"], test[CASE_RATE])
+    regression = {
+        name: print_metrics(name, test["target"], predicted)
+        for name, predicted in {
+            "Gradient Boosting": prediction,
+            "Persistence baseline": test[CASE_RATE],
+        }.items()
+    }
+    plot_metrics(classification, regression)
 
 
 if __name__ == "__main__":
